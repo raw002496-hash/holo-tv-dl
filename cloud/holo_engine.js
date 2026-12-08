@@ -1,6 +1,7 @@
-/* HOLO_ENGINE_V=12.0 */
+/* HOLO_ENGINE_V=12.1 */
 (function(){
-  if (window.__HOLO_TV_V12__) return;
+  if (window.__HOLO_TV_V121__) return;
+  window.__HOLO_TV_V121__ = true;
   window.__HOLO_TV_V12__ = true;
   window.__HOLO_TV_V11__ = true;
   window.__HOLO_TV_V10__ = true;
@@ -11,7 +12,7 @@
   // Clear older v10/v11 caches once so v12 fresh verified links load
   try {
     Object.keys(localStorage).forEach(function(k) {
-      if (/^holo_(?:m|vt|r)_v1[01]/.test(k)) localStorage.removeItem(k);
+      if (/^holo_(?:m|vt|r)_v1(?:0|1|2_)/.test(k)) localStorage.removeItem(k);
     });
   } catch (_) {}
 
@@ -836,9 +837,9 @@
     const cands = Array.isArray(bk && bk.cands) ? bk.cands : [];
     let dead = 0;
 
-    // Check ALL candidates of this quality in parallel waves of 2 (auto-detects working direct link from ANY mirror!)
-    for (let i = 0; i < Math.min(cands.length, 6); i += 2) {
-      const wave = cands.slice(i, i + 2);
+    // Check up to 15 candidates of this quality in parallel waves of 3 (never drops working links to Backup!)
+    for (let i = 0; i < Math.min(cands.length, 15); i += 3) {
+      const wave = cands.slice(i, i + 3);
       const win = await firstWinner(wave.map(function(lk) {
         return resolveNativeVerified(lk.url, 0).then(function(ms) {
           if (ms && ms.length) return { lk: lk, mirrors: ms };
@@ -868,13 +869,13 @@
 
   async function planLinksNative(mvUrl) {
     const target = normPostUrl(mvUrl);
-    const ck = "holo_vt_v12_" + target.slice(-80);
+    const ck = "holo_vt_v121_" + target.slice(-80);
     const cached = cGet(ck, 1800000);
     if (cached && cached.top_links && cached.top_links.length) {
       return { cached: true, top_links: cached.top_links, backup_links: cached.backup_links || [], removed_dead: cached.removed_dead || 0 };
     }
 
-    const kvKey = makeKvKey("vt12", target);
+    const kvKey = makeKvKey("vt121", target);
     const kvHit = await kvGet(kvKey);
     if (kvHit && kvHit.top_links && kvHit.top_links.length) {
       cSet(ck, kvHit);
@@ -892,7 +893,12 @@
       let matches = [];
       all.forEach(function(lk, idx) {
         if (!chosenIdx.has(idx) && String(lk.quality || "").toLowerCase() === qKey.toLowerCase()) {
-          matches.push({ lk: lk, idx: idx, sc: (lk.isPack ? 0 : (lk.isSingleEp ? 2 : 1)) * 10 + hostPriority(lk.url) });
+          const hasSize = lk.size ? 0 : 1;
+          const isInstant = /\binstant\b/i.test((lk.extra || "") + " " + (lk.label || "")) ? 1 : 0;
+          const packRank = lk.isPack ? 0 : (lk.isSingleEp ? 2 : 1);
+          const hRank = /greenmotors|hblinks|hubcloud|gamerxyt|pixeldrain/i.test(getHost(lk.url)) ? 0 : 1;
+          const sc = hasSize * 1000 + isInstant * 500 + packRank * 100 + hRank * 20 + (idx * 0.01);
+          matches.push({ lk: lk, idx: idx, sc: sc });
         }
       });
       const nonEp = matches.filter(function(m) { return !m.lk.isSingleEp; });
@@ -900,8 +906,8 @@
 
       matches.sort(function(a, b) { return a.sc - b.sc; });
       if (matches.length) {
-        const pick = matches.slice(0, 6);
-        pick.forEach(function(p) { chosenIdx.add(p.idx); });
+        const pick = matches.slice(0, 15);
+        chosenIdx.add(pick[0].idx);
         buckets.push({
           id: "q_" + qKey.toLowerCase(),
           quality: qKey,
@@ -1069,8 +1075,8 @@
               backup_links: d.backup_links || [],
               removed_dead: d.removed_dead || 0
             };
-            cSet("holo_vt_v12_" + target.slice(-80), saveObj);
-            kvPut(makeKvKey("vt12", target), saveObj);
+            cSet("holo_vt_v121_" + target.slice(-80), saveObj);
+            kvPut(makeKvKey("vt121", target), saveObj);
           }
         } catch (_) {}
         return mkJson({ ok: true });
