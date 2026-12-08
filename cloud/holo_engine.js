@@ -1,16 +1,17 @@
-/* HOLO_ENGINE_V=11.0 */
+/* HOLO_ENGINE_V=12.0 */
 (function(){
-  if (window.__HOLO_TV_V11__) return;
+  if (window.__HOLO_TV_V12__) return;
+  window.__HOLO_TV_V12__ = true;
   window.__HOLO_TV_V11__ = true;
   window.__HOLO_TV_V10__ = true;
   window.__HOLO_TV_V101__ = true;
   window.__HOLO_TV_V102__ = true;
   window.__HOLO_TV_V103__ = true;
 
-  // Clear older v10 caches once so fresh full-quality / all-episode results load
+  // Clear older v10/v11 caches once so v12 fresh verified links load
   try {
     Object.keys(localStorage).forEach(function(k) {
-      if (/^holo_(?:m|vt|r)_v10/.test(k)) localStorage.removeItem(k);
+      if (/^holo_(?:m|vt|r)_v1[01]/.test(k)) localStorage.removeItem(k);
     });
   } catch (_) {}
 
@@ -24,7 +25,6 @@
   const inflight = {};
   let seq = 0;
 
-  // Queue-aware concurrency: timeout starts ONLY after slot is acquired (zero false timeouts!)
   function makeQueue(limit) {
     let active = 0;
     const q = [];
@@ -45,7 +45,6 @@
     };
   }
 
-  // Full mobile-data concurrency tuned to MainActivity's 16-thread priority pool
   const netQueue = makeQueue(12);
   const probeQueue = makeQueue(10);
 
@@ -72,6 +71,30 @@
         });
       });
     });
+  }
+
+  // ---- CRITICAL FIX: Check ONLY hostname (never reject video filenames like "...HDHub4u.Tv.mkv"!) ----
+  function getHost(u) {
+    try { return new URL(u).hostname.toLowerCase(); } catch (_) { return ""; }
+  }
+
+  function isBlockedHost(u) {
+    const h = getHost(u);
+    if (!h) return true;
+    return /(?:^|\.)(?:hdhub4u|4khdhub|hdplay4u|t\.me|telegram\.me|telegram\.org|whatsapp\.com|wa\.me|facebook\.com|fb\.com|twitter\.com|x\.com|instagram\.com|youtube\.com|youtu\.be|imdb\.com|buzzheavier\.com|buzzserver|myimg\.click|catimages|themoviedb\.org|tmdb\.org|wordpress\.org|w3\.org)/i.test(h);
+  }
+
+  function isJunkUrl(u) {
+    if (!u || !/^https?:\/\//i.test(u)) return true;
+    if (isBlockedHost(u)) return true;
+    try {
+      const p = (new URL(u).pathname || "").toLowerCase();
+      if (/xmlrpc\.php|\/wp-json\/|\/wp-content\/|\/wp-includes\/|\/tg\/go|\/login\/?$|\/register\/?$|\/signup\/?$|\/feed\/?$|\/category\/|\/tag\/|\/genre\/|how-to-download/.test(p)) return true;
+      if (/\.(?:js|css|png|jpg|jpeg|webp|gif|svg|ico|woff2?|ttf)$/.test(p)) return true;
+    } catch (_) {
+      return true;
+    }
+    return false;
   }
 
   window.__mb3NativeCb = function(id, status, finalUrl, b64) {
@@ -121,11 +144,10 @@
     return isBg ? run() : netQueue(run);
   }
 
-  // Auto-retry once on transient drops (fixes first-attempt fail!)
   async function nativeGet(url, ref, ms, isBg) {
     let res = await nativeGetOnce(url, ref, ms || 7000, isBg);
     if (!isBg && !res.ok && (res.status === 0 || res.status === 408 || res.status >= 500)) {
-      await sleep(250);
+      await sleep(220);
       res = await nativeGetOnce(url, ref, (ms || 7000) + 1500, false);
     }
     return res;
@@ -153,7 +175,7 @@
   async function verifyMedia(url, ref, ms) {
     let res = await verifyMediaOnce(url, ref, ms || 6000);
     if (!res.ok && (res.status === 0 || res.status === 408 || res.status >= 500)) {
-      await sleep(220);
+      await sleep(200);
       res = await verifyMediaOnce(url, ref, (ms || 6000) + 1500);
     }
     return res;
@@ -247,7 +269,7 @@
       let step2 = safeAtob(step1);
       for (const c of [step1, step2, rot13(step1), rot13(step2)]) {
         if (!c) continue;
-        if (/^https?:\/\//i.test(c.trim()) && !/greenmotors|gadgetsweb|taazabull|cryptoinsights/i.test(c)) return c.trim();
+        if (/^https?:\/\//i.test(c.trim()) && !/greenmotors|gadgetsweb|taazabull|cryptoinsights/i.test(getHost(c.trim()))) return c.trim();
         let dec = safeAtob(c);
         for (const s of [c, dec, rot13(dec)]) {
           if (!s) continue;
@@ -256,12 +278,12 @@
               const obj = JSON.parse(s);
               if (obj && obj.o) {
                 const u = safeAtob(obj.o) || obj.o;
-                if (/^https?:\/\//i.test(u) && !/greenmotors|gadgetsweb|taazabull/i.test(u)) return u.trim();
+                if (/^https?:\/\//i.test(u) && !/greenmotors|gadgetsweb|taazabull/i.test(getHost(u.trim()))) return u.trim();
               }
             } catch (_) {}
           }
           const hm = s.match(/https?:\/\/[^\s"'<>\\]+/i);
-          if (hm && !/greenmotors|gadgetsweb|taazabull|cryptoinsights/i.test(hm[0])) return hm[0];
+          if (hm && !/greenmotors|gadgetsweb|taazabull|cryptoinsights/i.test(getHost(hm[0]))) return hm[0];
         }
       }
     } catch (_) {}
@@ -371,7 +393,7 @@
       const parentA = im.closest ? im.closest("a") : null;
       const pHref = parentA ? (parentA.getAttribute("href") || "") : "";
       if (badImgRe.test(src) || badImgRe.test(alt) || badImgRe.test(pHref)) return;
-      if (pHref && /hdhub4u/i.test(pHref) && !/\.(jpg|jpeg|png|webp)(\?|$)/i.test(pHref)) return;
+      if (pHref && /hdhub4u/i.test(getHost(pHref)) && !/\.(jpg|jpeg|png|webp)(\?|$)/i.test(pHref)) return;
       const fname = imgBaseName(src);
       if (poster && (src === poster || (posterFile && fname === posterFile))) return;
       seenImg.add(src);
@@ -381,7 +403,6 @@
 
     const links = [];
     const seenL = new Set();
-    const skipHrefRe = /(hdhub4u|4khdhub|hdplay4u|myimg\.click|catimages|t\.me|telegram|whatsapp|wa\.me|facebook|twitter|instagram|imdb\.com|youtube\.com|youtu\.be|mailto:|#|\/category\/|\/tag\/|\/genre\/|how-to-download)/i;
     const hostRe = /(greenmotors|gadgetsweb|taazabull|homedecomponent|techyboy|bloggingvector|hubcloud|hubcdn|hubdrive|hblinks|gdflix|gdtot|filepress|pixeldrain|crypto|vcloud|fastdl|drive\.|gofile|hdstream)/i;
     const junkLabelRe = /^(?:hdhub4u|4khdhub|hdplay4u|home|action|adventure|animation|biography|comedy|crime|documentary|drama|family|fantasy|history|horror|music|mystery|romance|sci-?fi|sport|thriller|war|western|bollywood|hollywood|hindi|english|dual\s*audio|web\s*series|movies?|how\s*to\s*download|watch\s*online|play|trailer|sample)$/i;
 
@@ -411,16 +432,16 @@
       }
 
       const href = (el.getAttribute("href") || "").trim().replace(/&amp;/g, "&");
-      if (!href || !href.startsWith("http") || seenL.has(href) || skipHrefRe.test(href)) return;
+      if (!href || !href.startsWith("http") || seenL.has(href) || isJunkUrl(href)) return;
 
       const aText = cleanT(el.textContent || "");
       if (junkLabelRe.test(aText)) return;
-      if (/greenmotors|gadgetsweb|taazabull/i.test(href) && href.indexOf("?id=") === -1) return;
+      if (/greenmotors|gadgetsweb|taazabull/i.test(getHost(href)) && href.indexOf("?id=") === -1) return;
 
       const parentT = el.parentElement ? cleanT(el.parentElement.textContent || "") : "";
       const safeParent = parentT.length <= 160 ? parentT : "";
       const combo = [aText, safeParent, ctxRaw].filter(Boolean).join(" | ");
-      if (!hostRe.test(href) && !/(480p|720p|1080p|2160p|4k|episode|ep\s*\d|download|pack|season|hubcloud|drive)/i.test(combo)) return;
+      if (!hostRe.test(getHost(href)) && !/(480p|720p|1080p|2160p|4k|episode|ep\s*\d|download|pack|season|hubcloud|drive)/i.test(combo)) return;
 
       seenL.add(href);
       const localQ = detectQuality(aText + " " + safeParent);
@@ -455,7 +476,7 @@
 
   async function fetchMovieNative(mvUrl, isBg) {
     const target = normPostUrl(mvUrl);
-    const ck = "holo_m_v11_" + target.slice(-80);
+    const ck = "holo_m_v12_" + target.slice(-80);
     const cached = cGet(ck, 1800000);
     if (cached && ((cached.links && cached.links.length) || cached.poster)) return cached;
     if (inflight[ck]) return inflight[ck];
@@ -477,69 +498,26 @@
   }
 
   function hostPriority(u) {
-    if (/hubcloud|gamerxyt/i.test(u)) return 1;
-    if (/pixeldrain/i.test(u)) return 2;
-    if (/vcloud|hubcdn/i.test(u)) return 3;
-    if (/hblinks/i.test(u)) return 4;
-    if (/greenmotors|gadgetsweb|taazabull/i.test(u)) return 5;
-    if (/gdflix|hubdrive/i.test(u)) return 6;
+    const h = getHost(u);
+    if (/hubcloud|gamerxyt/i.test(h)) return 1;
+    if (/pixeldrain/i.test(h)) return 2;
+    if (/vcloud|hubcdn/i.test(h)) return 3;
+    if (/hblinks/i.test(h)) return 4;
+    if (/greenmotors|gadgetsweb|taazabull/i.test(h)) return 5;
+    if (/gdflix|hubdrive/i.test(h)) return 6;
     return 9;
   }
 
   function serverKind(u, tx) {
-    const s = (u + " " + (tx || "")).toLowerCase();
+    const h = getHost(u);
+    const s = (h + " " + (tx || "")).toLowerCase();
     if (/pixeldrain/.test(s)) return { key: "pd", label: "Pixeldrain Direct" };
     if (/\.r2\.dev|fsl|gigabytes|fcdn/.test(s)) return { key: "fsl", label: "FSLv2 Direct" };
     if (/storage\.googleapis\.com|zipdisk/.test(s)) return { key: "gcs", label: "Google Zip Direct" };
     if (/\.workers\.dev/.test(s)) return { key: "cf", label: "Fast Cloud Direct" };
     if (/googleusercontent/.test(s)) return { key: "goog", label: "Google Direct" };
     if (/10gbps|gpdl|hubcdn/.test(s)) return { key: "10g", label: "10Gbps Direct" };
-    return { key: "dir", label: "Direct Server" };
-  }
-
-  async function verifyAndFilterCandidates(rawCands, ref) {
-    const uniq = [], seenRaw = new Set();
-    const junkRe = /(xmlrpc|wp-json|wp-content|wp-includes|\/tg\/go|buzzheavier|buzzserver|t\.me|telegram|whatsapp|hdhub4u|instagram|facebook|youtube|short\.|ouo\.|gplinks|v2links|ads|trailer|sample|\.js($|\?)|\.css($|\?)|\.png($|\?)|\.jpg($|\?)|\.webp($|\?))/i;
-
-    function pushCand(u, tx) {
-      if (!u || !u.startsWith("http") || junkRe.test(u) || seenRaw.has(u)) return;
-      seenRaw.add(u);
-      uniq.push({ url: u, tx: tx || "" });
-    }
-
-    for (const c of rawCands) {
-      let u = String(c.url || "").replace(/&amp;/g, "&").trim();
-      if (!u.startsWith("http") || junkRe.test(u)) continue;
-      const pdm = u.match(/https?:\/\/pixeldrain\.(?:com|dev)\/(?:u|api\/file)\/([A-Za-z0-9_-]+)/i);
-      if (pdm) {
-        pushCand("https://pixeldrain.dev/api/file/" + pdm[1] + "?download", c.tx || "Pixeldrain");
-        pushCand("https://pixeldrain.com/api/file/" + pdm[1] + "?download", c.tx || "Pixeldrain");
-      } else {
-        pushCand(u, c.tx || "");
-      }
-      if (uniq.length >= 8) break;
-    }
-    if (!uniq.length) return [];
-
-    const probed = await Promise.all(uniq.map(async function(c) {
-      const v = await verifyMedia(c.url, ref || "", 5800);
-      return { cand: c, v: v };
-    }));
-
-    const out = [], seenFinal = new Set(), seenKind = new Set();
-    for (const item of probed) {
-      if (!item.v || !item.v.ok || !item.v.finalUrl) continue;
-      const fu = item.v.finalUrl;
-      if (seenFinal.has(fu)) continue;
-      const sk = serverKind(fu, item.cand.tx);
-      if (seenKind.has(sk.key)) continue;
-      seenFinal.add(fu);
-      seenKind.add(sk.key);
-      const lbl = sk.label + (item.v.sizeStr ? (" • " + item.v.sizeStr) : "");
-      out.push({ label: lbl, url: fu, size: item.v.sizeStr || "" });
-      if (out.length >= 3) break;
-    }
-    return out;
+    return { key: "dir_" + h.split(".")[0], label: "Direct Download" };
   }
 
   function extractHblinksExternalHosts(html, baseUrl) {
@@ -552,10 +530,11 @@
         if (!rawH || rawH.startsWith("#") || rawH.startsWith("javascript:")) return;
         let h = rawH;
         try { h = new URL(rawH, baseUrl).href; } catch (_) {}
-        if (!h.startsWith("http") || seen.has(h)) return;
-        if (/hblinks\.|xmlrpc|wp-json|wp-content|wp-includes|feed|\/tg\/go|telegram|t\.me|whatsapp|hdhub4u|wordpress|buzzheavier|instagram|facebook|twitter/i.test(h)) return;
+        if (seen.has(h) || isJunkUrl(h)) return;
+        const host = getHost(h);
+        if (/hblinks\./i.test(host)) return;
         const tx = cleanT(a.textContent || "");
-        if (/hubcloud|vcloud|hubcdn|pixeldrain|hubdrive|gdflix|filepress|gdtot|gamerxyt|gofile|fastdl|drive|cloud/i.test(h + " " + tx)) {
+        if (/hubcloud|vcloud|hubcdn|pixeldrain|hubdrive|gdflix|filepress|gdtot|gamerxyt|gofile|fastdl|drive|cloud/i.test(host + " " + tx)) {
           seen.add(h);
           out.push(h);
         }
@@ -565,75 +544,175 @@
     return out;
   }
 
-  function extractMirrorPageButtons(html, fUrl) {
-    const direct = [], redirects = [], seen = new Set();
+  // ---- UNIVERSAL AUTO-VERIFIER: Probes EVERY mirror button & auto-unwraps HTML redirectors (10Gbps/HubCDN/etc.) ----
+  function collectMirrorPageCandidates(html, fUrl) {
+    const cands = [], seen = new Set();
+    function add(u, tx, prio) {
+      if (!u) return;
+      let cleanU = String(u).replace(/&amp;/g, "&").trim();
+      try { cleanU = new URL(cleanU, fUrl).href; } catch (_) {}
+      if (isJunkUrl(cleanU)) return;
+      if (/hubcloud\.php/i.test(cleanU) && cleanU === fUrl) return;
+      const pdm = cleanU.match(/https?:\/\/pixeldrain\.(?:com|dev)\/(?:u|api\/file)\/([A-Za-z0-9_-]+)/i);
+      if (pdm) {
+        for (const dom of ["pixeldrain.dev", "pixeldrain.com"]) {
+          const pu = "https://" + dom + "/api/file/" + pdm[1] + "?download";
+          if (!seen.has(pu)) { seen.add(pu); cands.push({ url: pu, tx: tx || "Pixeldrain", prio: 1 }); }
+        }
+        return;
+      }
+      if (seen.has(cleanU)) return;
+      seen.add(cleanU);
+      cands.push({ url: cleanU, tx: tx || "", prio: prio || 5 });
+    }
+
+    // 1. All download-looking anchor buttons on the mirror page
     try {
       const pdoc = new DOMParser().parseFromString(html, "text/html");
       pdoc.querySelectorAll("a[href]").forEach(function(a) {
-        const rawH = (a.getAttribute("href") || "").trim().replace(/&amp;/g, "&");
+        const rawH = (a.getAttribute("href") || "").trim();
         if (!rawH || rawH.startsWith("#") || rawH.startsWith("javascript:")) return;
-        let h = rawH;
-        try { h = new URL(rawH, fUrl).href; } catch (_) {}
-        if (!h.startsWith("http") || seen.has(h)) return;
         const tx = cleanT(a.textContent || "");
         const cls = (a.getAttribute("class") || "") + " " + (a.getAttribute("id") || "");
-        if (/xmlrpc|wp-json|\/tg\/go|buzzheavier|buzzserver|telegram|t\.me|whatsapp|hdhub4u|hubcloud\.php|instagram|facebook|twitter/i.test(h + " " + tx)) return;
+        let abs = rawH;
+        try { abs = new URL(rawH, fUrl).href; } catch (_) {}
+        if (isJunkUrl(abs)) return;
+        const h = getHost(abs);
+        if (/how\s*to\s*download|watch\s*tutorial|copy\s*share|create\s*an\s*account|login/i.test(tx)) return;
 
-        const isDirectHost = /pixeldrain|googleusercontent|storage\.googleapis\.com|\.r2\.dev|\.workers\.dev|gigabytes|fsl|\.(?:mp4|mkv|zip)(?:\?|$)/i.test(h);
-        const isRedirHost = /pixel\.hubcloud|hubcdn|gpdl|carnewz|cryptoinsights|fcdn|filebee|fastcloud|zfile/i.test(h);
+        const isKnownDirect = /pixeldrain|googleusercontent|storage\.googleapis\.com|\.r2\.dev|\.workers\.dev|gigabytes|fsl/i.test(h) || /\.(?:mp4|mkv|zip)(?:\?|$)/i.test(abs);
+        const isKnownRedir = /pixel\.hubcloud|hubcdn|gpdl|carnewz|cryptoinsights|fcdn|filebee|fastcloud|zfile/i.test(h);
         const isBtn = /\bbtn\b|\bvd\b|\bdownload\b/i.test(cls) || /(fsl|pixel|10gbps|zipdisk|direct|download\s*file|cloud|instant|server)/i.test(tx);
 
-        if (isDirectHost) {
-          seen.add(h);
-          direct.push({ url: h, tx: tx });
-        } else if (isRedirHost) {
-          seen.add(h);
-          redirects.push({ url: h, tx: tx });
-        } else if (isBtn && /dl|file|cdn|cloud|drive|server|download|storage/i.test(h + " " + tx)) {
-          seen.add(h);
-          direct.push({ url: h, tx: tx });
-        }
+        if (isKnownDirect) add(abs, tx, 1);
+        else if (isKnownRedir) add(abs, tx, 2);
+        else if (isBtn) add(abs, tx, 3);
       });
     } catch (_) {}
-    return { direct: direct, redirects: redirects };
+
+    // 2. Regex sweep for direct binary hosts anywhere in HTML/scripts
+    const directRe = /https?:\/\/(?:video-downloads\.googleusercontent\.com|storage\.googleapis\.com\/[^\s"'<>]+|[^\s"'<>]+?\.r2\.dev\/[^\s"'<>]+|[^\s"'<>]+?\.workers\.dev\/[^\s"'<>]+|pixeldrain\.(?:com|dev)\/(?:api\/file|u)\/[A-Za-z0-9_-]+)[^\s"'<>]*/gi;
+    (html.match(directRe) || []).forEach(function(u) { add(u, "", 1); });
+
+    cands.sort(function(a, b) { return a.prio - b.prio; });
+    return cands.slice(0, 8);
   }
 
-  async function unwrapSingleRedirector(u, tx, ref) {
+  async function unwrapHtmlRedirector(u, tx, ref) {
     try {
       const decParam = decodeB64ParamUrl(u);
-      if (decParam && decParam !== u) return [{ url: decParam, tx: tx }];
+      if (decParam && decParam !== u && !isJunkUrl(decParam)) return [{ url: decParam, tx: tx }];
       const r = await nativeGet(u, ref, 5000, false);
       if (!r.ok || !r.text) return [];
-      const found = [];
       const html = r.text;
+      const fUrl = r.finalUrl || u;
+      const found = [], seen = new Set();
+      function push(x) {
+        if (!x) return;
+        let cu = String(x).replace(/&amp;/g, "&").trim();
+        try { cu = new URL(cu, fUrl).href; } catch (_) {}
+        if (!isJunkUrl(cu) && cu !== u && cu !== fUrl && !seen.has(cu)) {
+          seen.add(cu);
+          found.push({ url: cu, tx: tx });
+        }
+      }
       try {
         const doc = new DOMParser().parseFromString(html, "text/html");
-        const vd = doc.querySelector("a#vd[href], a#download[href], a.btn-success[href], a[href*='pixeldrain'], a[href*='r2.dev'], a[href*='workers.dev'], a[href*='googleapis.com']");
-        if (vd) {
-          const vh = new URL(vd.getAttribute("href"), r.finalUrl || u).href;
-          if (vh.startsWith("http") && vh !== u) found.push({ url: vh, tx: tx });
-        }
+        doc.querySelectorAll("a#vd[href], a#download[href], a.btn-success[href], a.btn-primary[href], a[href*='r2.dev'], a[href*='workers.dev'], a[href*='pixeldrain'], a[href*='googleapis.com'], a[href*='googleusercontent.com']").forEach(function(a) {
+          push(a.getAttribute("href"));
+        });
       } catch (_) {}
-      const vm = html.match(/(?:var\s+(?:reurl|url|link)|location\.href)\s*=\s*['"](https?:\/\/[^'"]+)['"]/i);
-      if (vm) {
-        const inner = decodeB64ParamUrl(vm[1]) || vm[1];
-        found.push({ url: inner, tx: tx });
-      }
-      const m2 = html.match(/https?:\/\/(?:video-downloads\.googleusercontent\.com|storage\.googleapis\.com\/[^\s"'<>]+|[^\s"'<>]+?\.r2\.dev\/[^\s"'<>]+|[^\s"'<>]+?\.workers\.dev\/[^\s"'<>]+|[^\s"'<>]*fsl[^\s"'<>]+|pixeldrain\.(?:com|dev)\/(?:api\/file|u)\/[A-Za-z0-9_-]+|[^\s"'<>]+?\.(?:mp4|mkv|zip)(?:\?[^\s"'<>]*)?)[^\s"'<>]*/gi) || [];
-      m2.forEach(function(x) { found.push({ url: x, tx: tx }); });
-      return found;
+      const vm = html.match(/(?:var\s+(?:reurl|url|link)|location\.href|window\.location)\s*=\s*['"](https?:\/\/[^'"]+)['"]/i);
+      if (vm) push(decodeB64ParamUrl(vm[1]) || vm[1]);
+      const mm = html.match(/content=["']\d+;\s*url=(https?:\/\/[^"']+)["']/i);
+      if (mm) push(mm[1]);
+      const m2 = html.match(/https?:\/\/(?:video-downloads\.googleusercontent\.com|storage\.googleapis\.com\/[^\s"'<>]+|[^\s"'<>]+?\.r2\.dev\/[^\s"'<>]+|[^\s"'<>]+?\.workers\.dev\/[^\s"'<>]+|pixeldrain\.(?:com|dev)\/(?:api\/file|u)\/[A-Za-z0-9_-]+)[^\s"'<>]*/gi) || [];
+      m2.forEach(push);
+      return found.slice(0, 4);
     } catch (_) {
       return [];
     }
   }
 
-  function findNextHopFromDom(html, curUrl, fUrl) {
+  async function autoVerifyAndUnwrapList(cands, ref) {
+    if (!cands || !cands.length) return [];
+    const probed = await Promise.all(cands.map(async function(c) {
+      const v = await verifyMedia(c.url, ref || "", 5500);
+      return { cand: c, v: v };
+    }));
+
+    const verified = [], seenFinal = new Set(), seenKind = new Set();
+    const htmlRedirs = [];
+
+    function accept(v, tx) {
+      if (!v || !v.ok || !v.finalUrl || isJunkUrl(v.finalUrl)) return;
+      const fu = v.finalUrl;
+      if (seenFinal.has(fu)) return;
+      const sk = serverKind(fu, tx);
+      if (seenKind.has(sk.key)) return;
+      seenFinal.add(fu);
+      seenKind.add(sk.key);
+      const lbl = sk.label + (v.sizeStr ? (" • " + v.sizeStr) : "");
+      verified.push({ label: lbl, url: fu, size: v.sizeStr || "" });
+    }
+
+    for (const item of probed) {
+      if (item.v && item.v.ok) {
+        accept(item.v, item.cand.tx);
+      } else if (item.v && ((item.v.mime || "").indexOf("html") !== -1 || item.v.status === 200)) {
+        htmlRedirs.push(item.cand);
+      }
+    }
+
+    // Auto-unwrap any HTML redirector buttons (like Server : 10Gbps -> pixel.hubcloud.mov) if < 2 verified mirrors found
+    if (verified.length < 2 && htmlRedirs.length > 0) {
+      const unwrappedLists = await Promise.all(htmlRedirs.slice(0, 3).map(function(c) {
+        return unwrapHtmlRedirector(c.url, c.tx, ref);
+      }));
+      const inner = [], seenIn = new Set();
+      unwrappedLists.forEach(function(arr) {
+        (arr || []).forEach(function(x) {
+          let u = x.url;
+          const pdm = u.match(/https?:\/\/pixeldrain\.(?:com|dev)\/(?:u|api\/file)\/([A-Za-z0-9_-]+)/i);
+          if (pdm) u = "https://pixeldrain.dev/api/file/" + pdm[1] + "?download";
+          if (!seenIn.has(u) && !seenFinal.has(u)) { seenIn.add(u); inner.push({ url: u, tx: x.tx }); }
+        });
+      });
+      if (inner.length) {
+        const probed2 = await Promise.all(inner.slice(0, 5).map(async function(c) {
+          const v = await verifyMedia(c.url, ref || "", 5500);
+          return { cand: c, v: v };
+        }));
+        for (const it of probed2) {
+          if (it.v && it.v.ok) accept(it.v, it.cand.tx);
+        }
+      }
+    }
+
+    return verified.slice(0, 3);
+  }
+
+  function findNextHopFromPage(html, curUrl, fUrl) {
+    // 1. Explicit JS redirect / var url (common on hubcloud.mov/drive & vcloud!)
+    const jsMatches = [
+      html.match(/var\s+(?:url|reurl|link)\s*=\s*['"](https?:\/\/[^'"]+)['"]/i),
+      html.match(/location\.href\s*=\s*['"](https?:\/\/[^'"]+)['"]/i),
+      html.match(/content=["']\d+;\s*url=(https?:\/\/[^"']+)["']/i),
+    ];
+    for (const jm of jsMatches) {
+      if (jm && jm[1]) {
+        const cand = jm[1].replace(/&amp;/g, "&").trim();
+        if (!isJunkUrl(cand) && cand !== curUrl && cand !== fUrl) return cand;
+      }
+    }
+
+    // 2. DOM buttons (catches gamerxyt.com/bgmi/, gamerxyt.com/hubcloud.php, #download, #vd, Generate Direct Download Link)
     try {
       const pdoc = new DOMParser().parseFromString(html, "text/html");
-      const dlBtn = pdoc.querySelector("a#download[href], a#vd[href], a.btn[href*='hubcloud.php'], a[href*='hubcloud.php']");
-      if (dlBtn) {
-        const h = new URL(dlBtn.getAttribute("href"), fUrl).href;
-        if (h && h !== curUrl && h !== fUrl && !/xmlrpc|wp-json|\/tg\/go/i.test(h)) return h;
+      const prioritySel = pdoc.querySelector("a#download[href], a#vd[href], a[href*='gamerxyt.com'], a[href*='hubcloud.php'], a[href*='carnewz.'], a[href*='cryptoinsights.']");
+      if (prioritySel) {
+        const h = new URL(prioritySel.getAttribute("href"), fUrl).href;
+        if (!isJunkUrl(h) && h !== curUrl && h !== fUrl) return h;
       }
       const anchors = Array.from(pdoc.querySelectorAll("a[href]"));
       for (const a of anchors) {
@@ -641,18 +720,30 @@
         if (!rawH || rawH.startsWith("#") || rawH.startsWith("javascript:")) continue;
         let h = rawH;
         try { h = new URL(rawH, fUrl).href; } catch (_) {}
-        if (!h.startsWith("http") || h === curUrl || h === fUrl) continue;
-        if (/hblinks\.|xmlrpc|wp-json|\/tg\/go|hdhub4u|t\.me|telegram|whatsapp|instagram|facebook|twitter|buzzheavier/i.test(h)) continue;
+        if (isJunkUrl(h) || h === curUrl || h === fUrl) continue;
         const tx = cleanT(a.textContent || "");
-        if (/generate\s+direct\s+download|direct\s+download\s+link|hubcloud\.php|gamerxyt/i.test(tx + " " + h)) {
-          return h;
-        }
+        if (/generate\s+direct\s+download|direct\s+download\s+link|continue\s+to\s+download/i.test(tx)) return h;
       }
     } catch (_) {}
+
+    // 3. Fallback regex for known next-hop domains (including gamerxyt.com/bgmi/!)
+    const reList = [
+      /https?:\/\/[^\s"'<>]*gamerxyt\.com\/[^\s"'<>]+/i,
+      /https?:\/\/[^\s"'<>]+?\/hubcloud\.php[^\s"'<>]*/i,
+      /https?:\/\/(?:hubcloud|vcloud|hubcdn)\.[a-z0-9.-]+\/(?:drive|video|file|dl|d|v)\/[^\s"'<>]+/i,
+      /https?:\/\/hblinks\.[a-z0-9.-]+\/archives\/[^\s"'<>]+/i,
+      /https?:\/\/(?:hubdrive|gdflix)\.[a-z0-9.-]+\/file\/[^\s"'<>]+/i,
+    ];
+    for (const rx of reList) {
+      const m = html.match(rx);
+      if (m && m[0]) {
+        const cand = m[0].replace(/&amp;/g, "&").trim();
+        if (!isJunkUrl(cand) && cand !== curUrl && cand !== fUrl) return cand;
+      }
+    }
     return "";
   }
 
-  // Clean resolver with ZERO blind global kill timer (every hop has its own queue-aware timeout + auto-retry!)
   async function resolveNativeVerified(startUrl, depth) {
     const d = depth || 0;
     let cur = String(startUrl || "").replace(/&amp;/g, "&").trim();
@@ -660,71 +751,46 @@
     if (b64u) cur = b64u;
     let bestRef = cur;
 
-    for (let hop = 0; hop < 6; hop++) {
-      if (/\.(mp4|mkv|zip)(\?|$)/i.test(cur) || /googleusercontent\.com|storage\.googleapis\.com|pixeldrain\.(?:com|dev)\/(?:api\/file|u\/)|\.r2\.dev\/|\.workers\.dev\/|fsl\.gigabytes/i.test(cur)) {
-        return await verifyAndFilterCandidates([{ url: cur, tx: "Direct" }], bestRef);
+    for (let hop = 0; hop < 7; hop++) {
+      if (isJunkUrl(cur)) break;
+
+      // Direct binary URL shortcut
+      const curHost = getHost(cur);
+      if (/\.(mp4|mkv|zip)(\?|$)/i.test(cur) || /googleusercontent\.com|storage\.googleapis\.com|pixeldrain\.(?:com|dev)|\.r2\.dev$|\.workers\.dev$/i.test(curHost)) {
+        const pdm = cur.match(/https?:\/\/pixeldrain\.(?:com|dev)\/(?:u|api\/file)\/([A-Za-z0-9_-]+)/i);
+        const testList = pdm
+          ? [{ url: "https://pixeldrain.dev/api/file/" + pdm[1] + "?download", tx: "Pixeldrain" }, { url: "https://pixeldrain.com/api/file/" + pdm[1] + "?download", tx: "Pixeldrain" }]
+          : [{ url: cur, tx: "Direct" }];
+        return await autoVerifyAndUnwrapList(testList, bestRef);
       }
 
-      let nr = await nativeGet(cur, bestRef, 6200, false);
+      let nr = await nativeGet(cur, bestRef, 6500, false);
       if (!nr.ok || !nr.text) break;
       let html = nr.text;
       let fUrl = nr.finalUrl || cur;
       bestRef = fUrl;
+      const fHost = getHost(fUrl);
 
-      if (/location\.reload|document\.cookie/i.test(html) && html.length < 15000 && !/hubcloud\.php|pixeldrain|googleusercontent/i.test(html)) {
+      // Cookie-reload gate (e.g. hubcdn.wiki)
+      if (/location\.reload|document\.cookie/i.test(html) && html.length < 15000 && !/gamerxyt|hubcloud\.php|pixeldrain|fslv?2/i.test(html)) {
         const nr2 = await nativeGet(fUrl, fUrl, 5500, false);
         if (nr2.ok && nr2.text) { html = nr2.text; fUrl = nr2.finalUrl || fUrl; bestRef = fUrl; }
       }
 
-      // Smart 2-wave hblinks.lol race (no queue explosion, tries up to 4 hosts!)
-      if (d === 0 && /hblinks\./i.test(fUrl)) {
+      // 1. hblinks.lol hub -> race external hosts in 2 clean waves (tries up to 5 hosts!)
+      if (d === 0 && /hblinks\./i.test(fHost)) {
         const hbLinks = extractHblinksExternalHosts(html, fUrl);
         if (!hbLinks.length) return [];
-        const win1 = await firstWinner(hbLinks.slice(0, 2).map(function(u) { return resolveNativeVerified(u, 1); }));
-        if (win1 && win1.length) return win1;
+        const w1 = await firstWinner(hbLinks.slice(0, 2).map(function(u) { return resolveNativeVerified(u, 1); }));
+        if (w1 && w1.length) return w1;
         if (hbLinks.length > 2) {
-          const win2 = await firstWinner(hbLinks.slice(2, 4).map(function(u) { return resolveNativeVerified(u, 1); }));
-          if (win2 && win2.length) return win2;
+          const w2 = await firstWinner(hbLinks.slice(2, 5).map(function(u) { return resolveNativeVerified(u, 1); }));
+          if (w2 && w2.length) return w2;
         }
         return [];
       }
 
-      const rawCands = [];
-      let redirCands = [];
-
-      if (/hubcloud\.php|gamerxyt|fslv?2|fsl\s*server|pixelserver|10gbps|zipdisk|download\s*file|gdflix/i.test(fUrl + " " + html)) {
-        const btns = extractMirrorPageButtons(html, fUrl);
-        btns.direct.forEach(function(x) { rawCands.push(x); });
-        redirCands = btns.redirects;
-      }
-
-      const directRe = /https?:\/\/(?:video-downloads\.googleusercontent\.com|storage\.googleapis\.com\/[^\s"'<>]+|[^\s"'<>]+?\.r2\.dev\/[^\s"'<>]+|[^\s"'<>]+?\.workers\.dev\/[^\s"'<>]+|[^\s"'<>]*fsl[^\s"'<>]+|pixeldrain\.(?:com|dev)\/(?:api\/file|u)\/[A-Za-z0-9_-]+|[^\s"'<>]+?\.(?:mp4|mkv|zip)(?:\?[^\s"'<>]*)?)[^\s"'<>]*/gi;
-      (html.match(directRe) || []).forEach(function(u) { rawCands.push({ url: u, tx: "" }); });
-
-      if (rawCands.length > 0 || redirCands.length > 0) {
-        const directTask = rawCands.length ? verifyAndFilterCandidates(rawCands, bestRef) : Promise.resolve([]);
-        const unwrapTask = redirCands.length
-          ? Promise.all(redirCands.slice(0, 2).map(function(c) { return unwrapSingleRedirector(c.url, c.tx, bestRef); }))
-              .then(function(lists) {
-                const flat = [];
-                lists.forEach(function(a) { (a || []).forEach(function(x) { flat.push(x); }); });
-                return flat.length ? verifyAndFilterCandidates(flat, bestRef) : [];
-              })
-          : Promise.resolve([]);
-
-        const both = await Promise.all([directTask, unwrapTask]);
-        const merged = [], seenU = new Set(), seenK = new Set();
-        both.forEach(function(arr) {
-          (arr || []).forEach(function(m) {
-            const k = (m.label || "").split("•")[0].trim();
-            if (!seenU.has(m.url) && !seenK.has(k)) {
-              seenU.add(m.url); seenK.add(k); merged.push(m);
-            }
-          });
-        });
-        if (merged.length > 0) return merged.slice(0, 3);
-      }
-
+      // 2. GreenMotors / GadgetsWeb / Taazabull mediator token decoder
       const gNext = decodeRedirectToken(html);
       if (gNext && gNext !== cur && gNext !== fUrl) {
         cur = gNext;
@@ -732,32 +798,33 @@
         continue;
       }
 
-      let nxt = findNextHopFromDom(html, cur, fUrl);
-      if (!nxt) {
-        const reList = [
-          /https?:\/\/[^\s"'<>]+?\/hubcloud\.php[^\s"'<>]*/i,
-          /https?:\/\/(?:hubcloud|vcloud|hubcdn)\.[a-z0-9.-]+\/[^\s"'<>]+/i,
-          /https?:\/\/hblinks\.[a-z0-9.-]+\/archives\/[^\s"'<>]+/i,
-          /https?:\/\/(?:hubdrive|gdflix)\.[a-z0-9.-]+\/[^\s"'<>]+/i,
-          /var\s+(?:url|reurl|link)\s*=\s*['"](https?:\/\/[^'"]+)['"]/i,
-          /location\.href\s*=\s*['"](https?:\/\/[^'"]+)['"]/i,
-          /content=["']\d+;\s*url=(https?:\/\/[^"']+)["']/i,
-        ];
-        for (const rx of reList) {
-          const m = html.match(rx);
-          if (m) {
-            const cand = (m[1] || m[0]).replace(/&amp;/g, "&").trim();
-            if (cand && cand !== cur && cand !== fUrl && !/xmlrpc|wp-json|\/tg\/go|hdhub4u|t\.me|telegram|whatsapp/i.test(cand)) {
-              nxt = cand;
-              break;
-            }
-          }
+      // 3. Final mirror page (gamerxyt.com/bgmi/, gamerxyt.com/hubcloud.php, gdflix, or any page with FSL/10Gbps/Download File buttons)
+      const isDriveIntermediate = /hubcloud\.[^/]+\/(?:drive|video)\//i.test(fUrl) && /generate\s+direct\s+download/i.test(html);
+      const isMirrorPage = !isDriveIntermediate && (/gamerxyt\.|hubcloud\.php|gdflix\.|fslv?2|server\s*:\s*10gbps|pixelserver|zipdisk\s*server|download\s*file\s*\[/i.test(fUrl + " " + html));
+
+      if (isMirrorPage) {
+        const cands = collectMirrorPageCandidates(html, fUrl);
+        if (cands.length > 0) {
+          const verified = await autoVerifyAndUnwrapList(cands, bestRef);
+          if (verified.length > 0) return verified;
         }
       }
+
+      // 4. Advance to next hop (e.g. hubcloud.mov/drive/... -> gamerxyt.com/bgmi/...)
+      const nxt = findNextHopFromPage(html, cur, fUrl);
       if (nxt) {
         cur = nxt;
         bestRef = cur;
         continue;
+      }
+
+      // 5. Last-chance direct scan on unknown host pages
+      if (!isMirrorPage) {
+        const lastCands = collectMirrorPageCandidates(html, fUrl);
+        if (lastCands.length > 0) {
+          const verified = await autoVerifyAndUnwrapList(lastCands, bestRef);
+          if (verified.length > 0) return verified;
+        }
       }
       break;
     }
@@ -769,53 +836,28 @@
     const cands = Array.isArray(bk && bk.cands) ? bk.cands : [];
     let dead = 0;
 
-    // Wave 1: race top 2 candidates in parallel
-    const w1 = cands.slice(0, 2);
-    const win1 = await firstWinner(w1.map(function(lk) {
-      return resolveNativeVerified(lk.url, 0).then(function(ms) {
-        if (ms && ms.length) return { lk: lk, mirrors: ms };
-        dead++;
-        return null;
-      });
-    }));
-    if (win1) {
-      const bestSz = win1.lk.size || (win1.mirrors[0] && win1.mirrors[0].size) || "";
-      return {
-        ok: true,
-        dead: dead,
-        card: {
-          quality: bk.quality || win1.lk.quality || "Download",
-          label: win1.lk.label || bk.quality || "Download",
-          extra: win1.lk.extra || bk.extra || "",
-          size: bestSz,
-          url: win1.lk.url,
-          mirrors: win1.mirrors
-        }
-      };
-    }
-
-    // Wave 2: race candidates 3 & 4 if Wave 1 failed
-    const w2 = cands.slice(2, 4);
-    if (w2.length) {
-      const win2 = await firstWinner(w2.map(function(lk) {
+    // Check ALL candidates of this quality in parallel waves of 2 (auto-detects working direct link from ANY mirror!)
+    for (let i = 0; i < Math.min(cands.length, 6); i += 2) {
+      const wave = cands.slice(i, i + 2);
+      const win = await firstWinner(wave.map(function(lk) {
         return resolveNativeVerified(lk.url, 0).then(function(ms) {
           if (ms && ms.length) return { lk: lk, mirrors: ms };
           dead++;
           return null;
         });
       }));
-      if (win2) {
-        const bestSz = win2.lk.size || (win2.mirrors[0] && win2.mirrors[0].size) || "";
+      if (win) {
+        const bestSz = win.lk.size || (win.mirrors[0] && win.mirrors[0].size) || "";
         return {
           ok: true,
           dead: dead,
           card: {
-            quality: bk.quality || win2.lk.quality || "Download",
-            label: win2.lk.label || bk.quality || "Download",
-            extra: win2.lk.extra || bk.extra || "",
+            quality: bk.quality || win.lk.quality || "Download",
+            label: win.lk.label || bk.quality || "Download",
+            extra: win.lk.extra || bk.extra || "",
             size: bestSz,
-            url: win2.lk.url,
-            mirrors: win2.mirrors
+            url: win.lk.url,
+            mirrors: win.mirrors
           }
         };
       }
@@ -826,14 +868,13 @@
 
   async function planLinksNative(mvUrl) {
     const target = normPostUrl(mvUrl);
-    const ck = "holo_vt_v11_" + target.slice(-80);
+    const ck = "holo_vt_v12_" + target.slice(-80);
     const cached = cGet(ck, 1800000);
     if (cached && cached.top_links && cached.top_links.length) {
       return { cached: true, top_links: cached.top_links, backup_links: cached.backup_links || [], removed_dead: cached.removed_dead || 0 };
     }
 
-    // Check shared Cloudflare KV cache (~0.2s instant hit!)
-    const kvKey = makeKvKey("vt11", target);
+    const kvKey = makeKvKey("vt12", target);
     const kvHit = await kvGet(kvKey);
     if (kvHit && kvHit.top_links && kvHit.top_links.length) {
       cSet(ck, kvHit);
@@ -847,7 +888,6 @@
     const chosenIdx = new Set();
     const buckets = [];
 
-    // 1. Standard 480p / 720p / 1080p / 4K buckets (protect season packs from single-episode links!)
     for (const qKey of ["480p", "720p", "1080p", "4K"]) {
       let matches = [];
       all.forEach(function(lk, idx) {
@@ -855,13 +895,12 @@
           matches.push({ lk: lk, idx: idx, sc: (lk.isPack ? 0 : (lk.isSingleEp ? 2 : 1)) * 10 + hostPriority(lk.url) });
         }
       });
-      // If non-episode pack links exist for this quality, exclude single-episode links so 800MB EP never replaces 7GB Pack
       const nonEp = matches.filter(function(m) { return !m.lk.isSingleEp; });
       if (nonEp.length > 0) matches = nonEp;
 
       matches.sort(function(a, b) { return a.sc - b.sc; });
       if (matches.length) {
-        const pick = matches.slice(0, 4);
+        const pick = matches.slice(0, 6);
         pick.forEach(function(p) { chosenIdx.add(p.idx); });
         buckets.push({
           id: "q_" + qKey.toLowerCase(),
@@ -873,7 +912,6 @@
       }
     }
 
-    // 2. Episode-wise series (like Dark S1 EP 1..7): show ALL episodes up to 16!
     if (buckets.length < 2) {
       const epMap = {};
       all.forEach(function(lk, idx) {
@@ -896,7 +934,6 @@
       });
     }
 
-    // 3. Fallback if page uses non-standard headings
     if (buckets.length < 2) {
       for (let i = 0; i < all.length && buckets.length < 5; i++) {
         if (!chosenIdx.has(i)) {
@@ -917,7 +954,7 @@
   }
 
   async function fetchLivePage(pg, isBg) {
-    const ck = "holo_p_v11_" + pg;
+    const ck = "holo_p_v12_" + pg;
     const cached = cGet(ck, 600000);
     if (cached && cached.length >= 10) return cached;
     if (inflight[ck]) return inflight[ck];
@@ -957,7 +994,7 @@
       if (u.pathname === "/api/search") {
         const q = (u.searchParams.get("q") || "").trim();
         if (q.length < 2) return mkJson({ q: q, items: [] });
-        const ck = "holo_s_v11_" + q.toLowerCase();
+        const ck = "holo_s_v12_" + q.toLowerCase();
         const cached = cGet(ck, 600000);
         if (cached && cached.length) return mkJson({ q: q, items: cached });
         const su = SRCH + "?q=" + encodeURIComponent(q) + "&query_by=post_title&sort_by=sort_by_date:desc&limit=24&highlight_fields=none&use_cache=true&page=1";
@@ -988,7 +1025,7 @@
 
       if (u.pathname === "/api/latest") {
         const pg = Math.max(1, parseInt(u.searchParams.get("page") || "1", 10) || 1);
-        const ck = "holo_p_v11_" + pg;
+        const ck = "holo_p_v12_" + pg;
         const cached = cGet(ck, 600000);
         if (cached && cached.length >= 10) {
           bgPreload(pg, cached);
@@ -1032,8 +1069,8 @@
               backup_links: d.backup_links || [],
               removed_dead: d.removed_dead || 0
             };
-            cSet("holo_vt_v11_" + target.slice(-80), saveObj);
-            kvPut(makeKvKey("vt11", target), saveObj);
+            cSet("holo_vt_v12_" + target.slice(-80), saveObj);
+            kvPut(makeKvKey("vt12", target), saveObj);
           }
         } catch (_) {}
         return mkJson({ ok: true });
@@ -1042,7 +1079,7 @@
       if (u.pathname === "/api/resolve") {
         const ru = (u.searchParams.get("url") || "").trim();
         if (!ru.startsWith("http")) return mkJson({ mirrors: [] });
-        const ck = "holo_r_v11_" + ru.slice(-80);
+        const ck = "holo_r_v12_" + ru.slice(-80);
         const cached = cGet(ck, 1200000);
         if (cached && cached.length) return mkJson({ mirrors: cached });
         const mirrors = await resolveNativeVerified(ru, 0);
