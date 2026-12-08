@@ -1,0 +1,75 @@
+name: Build HOLO TV White APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Crisp White Black-Smiley Fallback PNGs
+        run: |
+          python3 - << 'PY'
+          import os, struct, zlib
+          os.makedirs("app/src/main/res/mipmap-xxxhdpi", exist_ok=True)
+          W = H = 192
+          pix = bytearray([255, 255, 255] * (W * H))
+          def dot(cx, cy, r):
+              r2 = r * r
+              for y in range(max(0, int(cy - r - 1)), min(H, int(cy + r + 2))):
+                  for x in range(max(0, int(cx - r - 1)), min(W, int(cx + r + 2))):
+                      if (x - cx) ** 2 + (y - cy) ** 2 <= r2:
+                          i = (y * W + x) * 3
+                          pix[i] = pix[i+1] = pix[i+2] = 0
+          dot(0.20 * W, 0.50 * H, 0.060 * W)
+          dot(0.80 * W, 0.37 * H, 0.060 * W)
+          p0, p1, p2 = (0.325 * W, 0.605 * H), (0.545 * W, 0.785 * H), (0.712 * W, 0.530 * H)
+          for k in range(141):
+              t = k / 140.0
+              x = (1-t)**2 * p0[0] + 2*(1-t)*t * p1[0] + t**2 * p2[0]
+              y = (1-t)**2 * p0[1] + 2*(1-t)*t * p1[1] + t**2 * p2[1]
+              dot(x, y, 0.044 * W)
+          raw = b"".join(b"\x00" + bytes(pix[y*W*3:(y+1)*W*3]) for y in range(H))
+          def chunk(tag, data):
+              return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
+          png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
+          for fn in ("ic_launcher.png", "ic_launcher_round.png"):
+              open(f"app/src/main/res/mipmap-xxxhdpi/{fn}", "wb").write(png)
+          PY
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Generate Release Keystore
+        run: |
+          keytool -genkey -v -keystore app/release.jks -alias moviebox -keyalg RSA -keysize 2048 -validity 10000 -storepass movieboxpass -keypass movieboxpass -dname "CN=HOLO TV, OU=App, O=HoloTV, L=IN, S=IN, C=IN"
+
+      - name: Build Signed Release APK
+        run: gradle assembleRelease --no-daemon
+
+      - name: Rename APK
+        run: cp app/build/outputs/apk/release/app-release.apk "HOLO_TV_White.apk"
+
+      - name: Publish Direct Download Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v10.0-white
+          name: "HOLO TV White 10.0 (Clean UI + Fixed Direct Downloads)"
+          files: "HOLO_TV_White.apk"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
