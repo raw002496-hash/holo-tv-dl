@@ -55,21 +55,29 @@ jobs:
         with:
           gradle-version: '8.9'
 
-      - name: Generate Release Keystore
+      - name: Restore Permanent Release Keystore
+        env:
+          HOLO_KEYSTORE_B64: ${{ secrets.HOLO_KEYSTORE_B64 }}
         run: |
-          keytool -genkey -v -keystore app/release.jks -alias moviebox -keyalg RSA -keysize 2048 -validity 10000 -storepass movieboxpass -keypass movieboxpass -dname "CN=HOLO TV, OU=App, O=HoloTV, L=IN, S=IN, C=IN"
+          if [ -z "$HOLO_KEYSTORE_B64" ]; then
+            echo "❌ GitHub Secret HOLO_KEYSTORE_B64 set nahi hai! Pehle Repo Settings - Secrets mein add karo."
+            exit 1
+          fi
+          echo "$HOLO_KEYSTORE_B64" | tr -d '\n\r ' | base64 -d > app/release.jks
+          keytool -list -keystore app/release.jks -storepass movieboxpass > /dev/null
+          echo "✅ Permanent Keystore verified!"
 
       - name: Build Signed Release APK
         run: gradle assembleRelease --no-daemon
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk "HOLO_TV_White.apk"
+        run: cp app/build/outputs/apk/release/app-release.apk "HOLO_TV_White_v11.apk"
 
       - name: Publish Direct Download Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v10.0-white
-          name: "HOLO TV White 10.0 (Clean UI + Fixed Direct Downloads)"
-          files: "HOLO_TV_White.apk"
+          tag_name: v11.0-white
+          name: "HOLO TV White 11.0 (Permanent Keystore + Hardware Vol/Bright + Clean HTTPS)"
+          files: "HOLO_TV_White_v11.apk"
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
