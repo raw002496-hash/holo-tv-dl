@@ -5,9 +5,11 @@ import android.content.Intent;
 import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.util.Base64;
 import android.view.View;
 import android.view.ViewGroup;
@@ -28,9 +30,6 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -56,8 +55,6 @@ import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
     private static final String APP_URL = "https://holo-dl.raw002496.workers.dev";
-    private static final String CLOUD_ENGINE_URL = "https://raw.githubusercontent.com/raw002496-hash/holo-tv-dl/main/cloud/holo_engine.js";
-    private static final String ENGINE_CACHE_FILE = "holo_engine_v10.js";
     private static final String UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36";
 
     private final ExecutorService priorityPool = Executors.newFixedThreadPool(16);
@@ -67,7 +64,6 @@ public class MainActivity extends Activity {
     private ServerSocket proxyServer;
     private volatile int proxyPort = 0;
     private volatile boolean proxyRunning = false;
-    private volatile String fastJs = "";
 
     private WebView webView;
     private FrameLayout rootLayout;
@@ -75,68 +71,6 @@ public class MainActivity extends Activity {
     private View customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
 
-    private String loadAsset(String name) {
-        try (InputStream is = getAssets().open(name);
-             ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[4096];
-            int n;
-            while ((n = is.read(buf)) != -1) baos.write(buf, 0, n);
-            return baos.toString("UTF-8");
-        } catch (Exception e) {
-            return "";
-        }
-    }
-
-    private String loadBestEngineJs() {
-        try {
-            File f = new File(getFilesDir(), ENGINE_CACHE_FILE);
-            if (f.exists() && f.length() > 4000) {
-                try (FileInputStream fis = new FileInputStream(f);
-                     ByteArrayOutputStream baos = new ByteArrayOutputStream()) {
-                    byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = fis.read(buf)) != -1) baos.write(buf, 0, n);
-                    String s = baos.toString("UTF-8");
-                    if (s.startsWith("/* HOLO_ENGINE")) return s;
-                }
-            }
-        } catch (Exception ignored) {}
-        return loadAsset("holo_engine.js");
-    }
-
-    private void syncCloudEngineAsync() {
-        bgPool.execute(() -> {
-            HttpURLConnection conn = null;
-            try {
-                String u = CLOUD_ENGINE_URL + "?t=" + (System.currentTimeMillis() / 60000L);
-                conn = (HttpURLConnection) new URL(u).openConnection();
-                conn.setConnectTimeout(5000);
-                conn.setReadTimeout(6500);
-                conn.setRequestProperty("User-Agent", UA);
-                if (conn.getResponseCode() == 200) {
-                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                    try (InputStream is = conn.getInputStream()) {
-                        byte[] buf = new byte[8192];
-                        int n;
-                        while ((n = is.read(buf)) != -1) baos.write(buf, 0, n);
-                    }
-                    String body = baos.toString("UTF-8");
-                    if (body.length() > 4000 && body.startsWith("/* HOLO_ENGINE")) {
-                        File f = new File(getFilesDir(), ENGINE_CACHE_FILE);
-                        try (FileOutputStream fos = new FileOutputStream(f)) {
-                            fos.write(body.getBytes(StandardCharsets.UTF_8));
-                        }
-                        fastJs = body;
-                    }
-                }
-            } catch (Exception ignored) {
-            } finally {
-                if (conn != null) conn.disconnect();
-            }
-        });
-    }
-
-    // ---- Built-in Localhost HLS & Video Proxy (Ready for Stage 3 Stream without APK rebuild) ----
     private void startLocalProxy() {
         CountDownLatch latch = new CountDownLatch(1);
         Thread acceptThread = new Thread(() -> {
@@ -522,7 +456,54 @@ public class MainActivity extends Activity {
         public String getProxyBase() { return proxyPort > 0 ? ("http://127.0.0.1:" + proxyPort) : ""; }
 
         @JavascriptInterface
-        public String getAppVersion() { return "10.0"; }
+        public String getAppVersion() { return "11.0"; }
+
+        @JavascriptInterface
+        public float getSystemVolume() {
+            try {
+                AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+                if (am != null) {
+                    int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                    return (float) am.getStreamVolume(AudioManager.STREAM_MUSIC) / (float) max;
+                }
+            } catch (Exception ignored) {}
+            return 0.7f;
+        }
+
+        @JavascriptInterface
+        public void setSystemVolume(final float level) {
+            try {
+                AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+                if (am != null) {
+                    int max = Math.max(1, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+                    int clamped = Math.round(Math.max(0f, Math.min(1f, level)) * max);
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, clamped, 0);
+                }
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public float getSystemBrightness() {
+            try {
+                float cur = getWindow().getAttributes().screenBrightness;
+                if (cur >= 0f) return Math.max(0.05f, Math.min(1f, cur));
+                int sys = Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128);
+                return Math.max(0.05f, Math.min(1f, sys / 255f));
+            } catch (Exception ignored) {}
+            return 0.6f;
+        }
+
+        @JavascriptInterface
+        public void setSystemBrightness(final float level) {
+            final float clamped = Math.max(0.05f, Math.min(1f, level));
+            runOnUiThread(() -> {
+                try {
+                    WindowManager.LayoutParams lp = getWindow().getAttributes();
+                    lp.screenBrightness = clamped;
+                    getWindow().setAttributes(lp);
+                } catch (Exception ignored) {}
+            });
+        }
 
         @JavascriptInterface
         public void openExternal(String url) {
@@ -592,8 +573,6 @@ public class MainActivity extends Activity {
         CookieHandler.setDefault(new java.net.CookieManager(null, CookiePolicy.ACCEPT_ALL));
 
         startLocalProxy();
-        fastJs = loadBestEngineJs();
-        syncCloudEngineAsync();
         applyLightBars();
 
         rootLayout = new FrameLayout(this);
@@ -615,13 +594,12 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setDatabaseEnabled(true);
-        s.setAllowFileAccess(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setMediaPlaybackRequiresUserGesture(false);
-        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         s.setLoadWithOverviewMode(true);
         s.setUseWideViewPort(true);
-        s.setUserAgentString(s.getUserAgentString() + " HoloTVAPK/10.0");
+        s.setUserAgentString(s.getUserAgentString() + " HoloTVAPK/11.0");
 
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
@@ -631,13 +609,11 @@ public class MainActivity extends Activity {
             @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 progressBar.setVisibility(View.VISIBLE);
-                if (!fastJs.isEmpty()) view.evaluateJavascript(fastJs, null);
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 progressBar.setVisibility(View.GONE);
-                if (!fastJs.isEmpty()) view.evaluateJavascript(fastJs, null);
             }
 
             @Override
@@ -685,6 +661,11 @@ public class MainActivity extends Activity {
                 if (customViewCallback != null) customViewCallback.onCustomViewHidden();
                 webView.setVisibility(View.VISIBLE);
                 setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+                try {
+                    WindowManager.LayoutParams lp = getWindow().getAttributes();
+                    lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+                    getWindow().setAttributes(lp);
+                } catch (Exception ignored) {}
                 applyLightBars();
             }
         });
