@@ -1,0 +1,37 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.holotv.app'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.holotv.app"
+        minSdk 23
+        targetSdk 34
+        versionCode 10
+        versionName "10.0"
+    }
+
+    signingConfigs {
+        release {
+            storeFile file("release.jks")
+            storePassword "movieboxpass"
+            keyAlias "moviebox"
+            keyPassword "movieboxpass"
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
