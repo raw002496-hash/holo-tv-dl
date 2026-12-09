@@ -56,6 +56,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
+    private WebView _holoVoiceWv;
+
     private static final String APP_URL = "https://holo-dl.raw002496.workers.dev";
     private static final String UA = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/126.0 Mobile Safari/537.36";
 
@@ -455,6 +457,22 @@ public class MainActivity extends Activity {
 
     public class Bridge {
         @JavascriptInterface
+        public void startVoiceSearch() {
+            MainActivity.this.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
+                        i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Movie ya series ka naam bolo...");
+                        MainActivity.this.startActivityForResult(i, 9101);
+                    } catch (Exception ignored) {}
+                }
+            });
+        }
+
+        @JavascriptInterface
         public String getProxyBase() { return proxyPort > 0 ? ("http://127.0.0.1:" + proxyPort) : ""; }
 
         @JavascriptInterface
@@ -508,23 +526,7 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        @JavascriptInterface
-        public void startVoiceSearch() {
-            MainActivity.this.runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-                        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
-                        i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Movie ya series ka naam bolo...");
-                        MainActivity.this.startActivityForResult(i, 9101);
-                    } catch (Exception ignored) {}
-                }
-            });
-        }
-
-        public void openExternal(String url) {
+public void openExternal(String url) {
             if (url == null || url.isEmpty()) return;
             runOnUiThread(() -> {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignored) {}
@@ -621,6 +623,7 @@ public class MainActivity extends Activity {
 
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+        _holoVoiceWv = webView;
         webView.addJavascriptInterface(new Bridge(), "AndroidBridge");
 
         webView.setWebViewClient(new WebViewClient() {
@@ -718,14 +721,15 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == 9101 && resultCode == RESULT_OK && data != null) {
+        if (requestCode == 9101 && resultCode == Activity.RESULT_OK && data != null) {
             ArrayList<String> res = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-            if (res != null && !res.isEmpty() && webView != null) {
+            if (res != null && !res.isEmpty() && _holoVoiceWv != null) {
                 String safe = res.get(0).replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
-                webView.evaluateJavascript("window.__holoOnVoiceResult && window.__holoOnVoiceResult('" + safe + "');", null);
+                _holoVoiceWv.evaluateJavascript("window.__holoOnVoiceResult && window.__holoOnVoiceResult('" + safe + "');", null);
             }
             return;
         }
-    }
+
+        super.onActivityResult(requestCode, resultCode, data);
+}
 }
