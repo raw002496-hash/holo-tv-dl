@@ -10,7 +10,7 @@ android {
         applicationId "com.holotv.app"
         minSdk 23
         targetSdk 34
-        versionCode 11
+        versionCode 12
         versionName "11.0"
     }
 
