@@ -1,5 +1,7 @@
 package com.holotv.app;
 
+import java.util.ArrayList;
+import android.speech.RecognizerIntent;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.ActivityInfo;
@@ -506,6 +508,22 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        @JavascriptInterface
+        public void startVoiceSearch() {
+            MainActivity.this.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                        i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN");
+                        i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Movie ya series ka naam bolo...");
+                        MainActivity.this.startActivityForResult(i, 9101);
+                    } catch (Exception ignored) {}
+                }
+            });
+        }
+
         public void openExternal(String url) {
             if (url == null || url.isEmpty()) return;
             runOnUiThread(() -> {
@@ -695,6 +713,19 @@ public class MainActivity extends Activity {
             webView.goBack();
         } else {
             super.onBackPressed();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 9101 && resultCode == RESULT_OK && data != null) {
+            ArrayList<String> res = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+            if (res != null && !res.isEmpty() && webView != null) {
+                String safe = res.get(0).replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ");
+                webView.evaluateJavascript("window.__holoOnVoiceResult && window.__holoOnVoiceResult('" + safe + "');", null);
+            }
+            return;
         }
     }
 }
