@@ -478,7 +478,7 @@
   async function fetchMovieNative(mvUrl, isBg) {
     const target = normPostUrl(mvUrl);
     const ck = "holo_m_v12_" + target.slice(-80);
-    const cached = cGet(ck, 1800000);
+    const cached = cGet(ck, 60000);
     if (cached && ((cached.links && cached.links.length) || cached.poster)) return cached;
     if (inflight[ck]) return inflight[ck];
     inflight[ck] = (async function() {
@@ -869,8 +869,8 @@
 
   async function planLinksNative(mvUrl) {
     const target = normPostUrl(mvUrl);
-    const ck = "holo_vt_v121_" + target.slice(-80);
-    const cached = cGet(ck, 1800000);
+    const ck = "holo_vt_v122_" + target.slice(-80);
+    const cached = cGet(ck, 60000);
     if (cached && cached.top_links && cached.top_links.length) {
       return { cached: true, top_links: cached.top_links, backup_links: cached.backup_links || [], removed_dead: cached.removed_dead || 0 };
     }
@@ -926,7 +926,7 @@
           epMap[lk.ep].push({ lk: lk, idx: idx, sc: hostPriority(lk.url) });
         }
       });
-      Object.keys(epMap).map(Number).sort(function(a, b) { return a - b; }).slice(0, 16).forEach(function(ep) {
+      Object.keys(epMap).map(Number).sort(function(a, b) { return a - b; }).slice(0, 30).forEach(function(ep) {
         const list = epMap[ep].sort(function(a, b) { return a.sc - b.sc; });
         const pick = list.slice(0, 3);
         pick.forEach(function(p) { chosenIdx.add(p.idx); });
@@ -961,7 +961,7 @@
 
   async function fetchLivePage(pg, isBg) {
     const ck = "holo_p_v12_" + pg;
-    const cached = cGet(ck, 600000);
+    const cached = cGet(ck, 45000);
     if (cached && cached.length >= 10) return cached;
     if (inflight[ck]) return inflight[ck];
     inflight[ck] = (async function() {
@@ -1001,7 +1001,7 @@
         const q = (u.searchParams.get("q") || "").trim();
         if (q.length < 2) return mkJson({ q: q, items: [] });
         const ck = "holo_s_v12_" + q.toLowerCase();
-        const cached = cGet(ck, 600000);
+        const cached = cGet(ck, 45000);
         if (cached && cached.length) return mkJson({ q: q, items: cached });
         const su = SRCH + "?q=" + encodeURIComponent(q) + "&query_by=post_title&sort_by=sort_by_date:desc&limit=24&highlight_fields=none&use_cache=true&page=1";
         const nr = await nativeGet(su, BASE + "/", 7500, false);
@@ -1032,7 +1032,7 @@
       if (u.pathname === "/api/latest") {
         const pg = Math.max(1, parseInt(u.searchParams.get("page") || "1", 10) || 1);
         const ck = "holo_p_v12_" + pg;
-        const cached = cGet(ck, 600000);
+        const cached = cGet(ck, 45000);
         if (cached && cached.length >= 10) {
           bgPreload(pg, cached);
           return mkJson({ page: pg, items: cached });
@@ -1075,7 +1075,7 @@
               backup_links: d.backup_links || [],
               removed_dead: d.removed_dead || 0
             };
-            cSet("holo_vt_v121_" + target.slice(-80), saveObj);
+            cSet("holo_vt_v122_" + target.slice(-80), saveObj);
             kvPut(makeKvKey("vt121", target), saveObj);
           }
         } catch (_) {}
@@ -1086,7 +1086,7 @@
         const ru = (u.searchParams.get("url") || "").trim();
         if (!ru.startsWith("http")) return mkJson({ mirrors: [] });
         const ck = "holo_r_v12_" + ru.slice(-80);
-        const cached = cGet(ck, 1200000);
+        const cached = cGet(ck, 120000);
         if (cached && cached.length) return mkJson({ mirrors: cached });
         const mirrors = await resolveNativeVerified(ru, 0);
         if (mirrors.length) cSet(ck, mirrors);
